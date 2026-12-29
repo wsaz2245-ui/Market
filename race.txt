@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Ночной Семафор</title>
+<meta name="claude:search" content="3D-гонка для телефона: выбор машины, мотора V6, V8 или V10 и карты, 100 уровней до светофора, вид сзади и из салона, трафик. Аркадная игра с рулём и педалями.">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#0b1020;color:#fff;font:600 16px system-ui,sans-serif;touch-action:none;-webkit-user-select:none;user-select:none}
+canvas{position:fixed;inset:0}
+#menu{position:fixed;inset:0;overflow:auto;padding:calc(16px + env(safe-area-inset-top)) 16px 30px;background:#0b1020ee;z-index:3}
+h1{margin:0 0 6px;font-size:28px}
+button{font:inherit;color:#fff;background:#232c4d;border:2px solid transparent;border-radius:12px;padding:10px 12px;margin:3px}
+button.on{border-color:#ffd23f}
+#go{background:#e5322d;width:100%;padding:16px;margin-top:12px}
+#hud{position:fixed;top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;display:flex;justify-content:space-between;align-items:start;text-shadow:0 1px 3px #000;z-index:2}
+.pad{position:fixed;bottom:calc(16px + env(safe-area-inset-bottom));z-index:2;width:88px;height:88px;border-radius:50%;background:#232c4dcc;margin:0;touch-action:none}
+#wheel{left:10px;width:165px;height:165px;background:none}
+#gas{right:12px;width:84px;height:190px;border-radius:20px;border:2px solid #fff5;overflow:hidden;padding:0}#fill{position:absolute;left:0;right:0;bottom:0;height:0;background:#1fae4a}#gas span{position:relative}
+</style></head><body>
+<div id="hud"><div id="info"></div><button id="cam">📷 Вид</button></div>
+<svg id="wheel" class="pad" viewBox="0 0 100 100"><circle cx="50" cy="50" r="43" fill="none" stroke="#111" stroke-width="12"/><circle cx="50" cy="50" r="49" fill="none" stroke="#777" stroke-width="1.5"/><path d="M10 46Q50 36 90 46L88 56Q64 56 58 70L56 90H44L42 70Q36 56 12 56Z" fill="#2b2d33"/><circle cx="50" cy="55" r="13" fill="#17181c" stroke="#888" stroke-width="1.5"/><rect x="47" y="2" width="6" height="11" fill="#e5322d"/></svg>
+<button id="brake" class="pad" style="right:108px">ТОРМОЗ</button>
+<div id="gas" class="pad" style="display:grid;place-items:center"><div id="fill"></div><span>ГАЗ ↕</span></div>
+<div id="menu"><h1>Ночной Семафор</h1><div id="msg">Доедь до светофора, пока не вышло время.</div>
+<p>Машина</p><div id="cars"></div><p>Мотор</p><div id="eng"></div><p>Карта</p><div id="maps"></div>
+<button id="go">ПОЕХАЛИ</button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// name, color, width, body h, length, cabin h, cabin length, cabin z, pitch
+const CARS=[['Искра','#e5322d',1.8,.6,3.8,.65,2,.3,1.15],['Барс','#2d6fe5',1.9,.6,4.5,.6,2.1,.2,1],['Вектор','#e8e8ee',1.9,.55,4.7,.55,2.3,.3,1.07],['Титан','#2f8f5b',2.05,.8,4.5,.8,2.6,.4,.9],['Гранит','#222228',2.05,.95,4.3,.95,2.8,.5,.82],['Шторм','#f5a700',1.95,.5,4.4,.5,1.7,.4,1.1]];
+const ENG={V6:{cyl:6,max:220,acc:9},V8:{cyl:8,max:260,acc:12},V10:{cyl:10,max:300,acc:14}};
+const MAPS={'Ночной город':[0x0b1020,0x1b2036],'Пустыня':[0xe8b877,0xb98a52],'Зимняя трасса':[0xbfd4e8,0xeef4fa]};
+let car=1,eng='V8',map='Ночной город',level=1;
+try{level=+localStorage.getItem('lvl')||1}catch(e){}
+const $=id=>document.getElementById(id);
+function chips(id,list,cur,set){$(id).replaceChildren(...list.map(([k,t])=>{const b=document.createElement('button');b.textContent=t;b.className=k===cur?'on':'';b.onclick=()=>{set(k);menu()};return b}))}
+function menu(){chips('cars',CARS.map((c,i)=>[i,c[0]]),car,v=>car=v);chips('eng',Object.keys(ENG).map(k=>[k,k]),eng,v=>eng=v);chips('maps',Object.keys(MAPS).map(k=>[k,k]),map,v=>map=v);$('go').textContent='ПОЕХАЛИ: уровень '+level+' из 100'}
+menu();
+
+const R=new THREE.WebGLRenderer({antialias:true});R.setPixelRatio(Math.min(devicePixelRatio,2));document.body.prepend(R.domElement);
+const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(70,1,.1,400);
+function size(){R.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix()}
+addEventListener('resize',size);size();
+scene.add(new THREE.HemisphereLight(0xffffff,0x334455,1));
+const sun=new THREE.DirectionalLight(0xffffff,.5);sun.position.set(5,10,4);scene.add(sun);
+const M=c=>new THREE.MeshLambertMaterial({color:c});
+function box(w,h,l,c,x=0,y=0,z=0,p=scene){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,l),M(c));m.position.set(x,y,z);p.add(m);return m}
+const paint=c=>new THREE.MeshPhongMaterial({color:c,shininess:120,specular:0x999999});
+function side(pts,width,mat,g){const sh=new THREE.Shape();sh.moveTo(pts[0][0],pts[0][1]);
+ for(let i=1;i<pts.length;i++){const p=pts[i];p.length>2?sh.quadraticCurveTo(p[2],p[3],p[0],p[1]):sh.lineTo(p[0],p[1])}
+ const geo=new THREE.ExtrudeGeometry(sh,{depth:width-.24,bevelThickness:.12,bevelSize:.1,bevelSegments:4,curveSegments:10});
+ const m=new THREE.Mesh(geo,mat);m.rotation.y=Math.PI/2;m.position.x=-width/2+.12;g.add(m)}
+function makeCar(i,color){const [,col,w,h,l,ch,cl,cz]=CARS[i],g=new THREE.Group(),body=paint(color||col),F=l/2,y=.4,top=y+h;
+ // в профиле: +x это перед машины
+ side([[-F,y],[F,y],[F,top-.2,F+.1,y+.1],[F*.35,top,F*.9,top],[-F*.8,top],[-F,top-.15,-F,top],[-F,y]],w,body,g);
+ const b=-cz-cl/2,f=-cz+cl/2,sq=i===4;
+ side([[b,top],[f+(sq?0:.35),top],[f-(sq?.1:.45),top+ch,f-(sq?0:.15),top+ch*.8],[b+(sq?.1:.5),top+ch],[b,top,b,top+ch*.7]],w-.3,paint(0x111a2b),g);
+ box(w-.34,.09,cl*(sq?.85:.42),color||col,0,top+ch+.1,cz,g).material=body;
+ box(w+.02,.16,l*.5,0x15161a,0,y+.08,0,g);
+ for(const x of[-w/2,w/2]){for(const z of[-l*.32,l*.32]){
+   for(const [r,d,c] of[[.43,.3,0x0c0c0c],[.29,.33,0xc9ccd4],[.1,.36,0x333333]]){const t=new THREE.Mesh(new THREE.CylinderGeometry(r,r,d,24),paint(c));t.rotation.z=Math.PI/2;t.position.set(x,.43,z);g.add(t)}
+   for(let k=0;k<3;k++){const sp=box(.35,.07,.5,0x555a66,x,.43,z,g);sp.rotation.x=k*Math.PI/3}}
+  box(.22,.14,.3,color||col,x*1.08,top+.12,-f+.2,g)}
+ for(const x of[-w*.3,w*.3]){box(.45,.13,.08,0xff2222,x,top-.22,F+.08,g).material=new THREE.MeshBasicMaterial({color:0xff2222});box(.45,.12,.08,0xffffdd,x,top-.22,-F-.08,g).material=new THREE.MeshBasicMaterial({color:0xffffdd})}
+ box(.55,.14,.04,0xeeeeee,0,y+.3,F+.12,g);for(const x of[-.5,.5]){const e=new THREE.Mesh(new THREE.CylinderGeometry(.09,.09,.2,12),paint(0x999999));e.rotation.x=Math.PI/2;e.position.set(x,y+.05,F+.05);g.add(e)}
+ scene.add(g);return g}
+
+const road=[],trees=[],traffic=[];
+for(let i=0;i<60;i++){const g=new THREE.Group();g.ground=box(90,.1,5.2,0x222222,0,-.2,0,g);box(12,.1,5.2,0x3a3d45,0,-.08,0,g);box(.18,.02,2.4,0xffffff,-2,0,0,g);box(.18,.02,2.4,0xffffff,2,0,0,g);box(.3,.3,5.2,0xd8d8d8,-6.2,0,0,g);box(.3,.3,5.2,0xd8d8d8,6.2,0,0,g);scene.add(g);road.push(g)}
+for(let i=0;i<36;i++){const g=new THREE.Group();g.a=box(1.5,3,1.5,0x333333,0,1.5,0,g);scene.add(g);trees.push(g)}
+const light=new THREE.Group();box(.3,6,.3,0x555555,-6.5,3,0,light);box(.3,6,.3,0x555555,6.5,3,0,light);box(13,.3,.3,0x555555,0,6,0,light);
+const lamps=[0xff2222,0x22ff55].map((c,i)=>{const m=new THREE.Mesh(new THREE.SphereGeometry(.4,12,12),new THREE.MeshBasicMaterial({color:c}));m.position.set(i*1.2-.6,5.4,0);light.add(m);return m});scene.add(light);
+
+let me,run=false,d,x,v,t,goal,hills,view=0,wait,steer=0,keys={};
+const curve=s=>Math.sin(s/90)*(5+Math.min(level,30)*.6);
+const height=s=>hills?(1-Math.cos(s/70))*Math.min(3+level*.15,9):0;
+
+let ac,o1,o2,lfo,filt,vol;
+function sound(){if(ac){ac.resume();return}ac=new (window.AudioContext||window.webkitAudioContext)();
+ o1=ac.createOscillator();o2=ac.createOscillator();lfo=ac.createOscillator();filt=ac.createBiquadFilter();vol=ac.createGain();const lg=ac.createGain();
+ o1.type='sawtooth';o2.type='square';filt.type='lowpass';lg.gain.value=.025;lfo.connect(lg);lg.connect(vol.gain);
+ o1.connect(filt);o2.connect(filt);filt.connect(vol);vol.connect(ac.destination);vol.gain.value=0;o1.start();o2.start();lfo.start()}
+function engine(){const e=ENG[eng],kmh=v*3.6,gear=Math.min(5,Math.floor(kmh/(e.max/6))),rpm=900+((kmh%(e.max/6))/(e.max/6))*4500+gear*350;
+ const f=rpm/60*e.cyl/2*CARS[car][8];
+ o1.frequency.value=f;o2.frequency.value=f*(e.cyl===8?.25:e.cyl===6?.5:1.5);
+ lfo.frequency.value=e.cyl===8?f/8:f/3;filt.frequency.value=250+f*(e.cyl===10?5:e.cyl===6?3.5:2.2)+(+keys.gas||0)*700;
+ vol.gain.value=run?.05+.05*(+keys.gas||0):0}
+
+function start(){sound();if(me)scene.remove(me);me=makeCar(car);
+ const [sky,gr]=MAPS[map];scene.background=new THREE.Color(sky);scene.fog=new THREE.Fog(sky,60,250);
+ road.forEach(g=>g.ground.material.color.set(gr));
+ trees.forEach((g,i)=>{g.a.material.color.set(map==='Ночной город'?(i%3?0x2b3563:0x6a5a2a):map==='Пустыня'?0x3f7d3a:0x2e5d55);g.a.scale.y=map==='Ночной город'?2+i%4:1;g.a.position.y=1.5*g.a.scale.y});
+ d=0;x=0;v=0;hills=level>=3;goal=300+level*60;t=12+goal/(24+level*.12);wait=3;
+ traffic.splice(0).forEach(c=>scene.remove(c.g));
+ const n=level<2?0:Math.min(3+level,40);
+ for(let i=0;i<n;i++){const c=makeCar(i%6,['#8899aa','#aa5555','#55aa99'][i%3]);traffic.push({g:c,s:60+i*(goal-80)/n,x:[-4,0,4][(i*7+level)%3],v:9+level*.1})}
+ run=true;$('menu').style.display='none'}
+function end(win,why){run=false;if(vol)vol.gain.value=0;
+ if(win){level=Math.min(100,level+1);try{localStorage.setItem('lvl',level)}catch(e){}}
+ $('msg').textContent=why;$('menu').style.display='block';menu()}
+$('go').onclick=start;
+$('cam').onclick=()=>view=1-view;
+
+const B=$('brake');B.onpointerdown=e=>{B.setPointerCapture(e.pointerId);keys.brake=true};B.onpointerup=B.onpointercancel=()=>keys.brake=false;
+const G=$('gas');let gp=null;
+function pedal(v){keys.gas=v;$('fill').style.height=v*100+'%'}
+function press(e){const r=G.getBoundingClientRect();pedal(Math.max(.1,Math.min(1,(r.bottom-e.clientY)/(r.height*.85))))}
+G.onpointerdown=e=>{gp=e.pointerId;G.setPointerCapture(gp);press(e)};G.onpointermove=e=>{if(e.pointerId===gp)press(e)};
+G.onpointerup=G.onpointercancel=()=>{gp=null;pedal(0)};
+const W=$('wheel');let la=null,ang=0;
+const at=e=>{const r=W.getBoundingClientRect();return Math.atan2(e.clientY-r.top-r.height/2,e.clientX-r.left-r.width/2)*180/Math.PI};
+function turn(a){ang=Math.max(-120,Math.min(120,a));steer=ang/90;steer=Math.max(-1,Math.min(1,steer));W.style.transform=`rotate(${ang}deg)`}
+W.onpointerdown=e=>{W.setPointerCapture(e.pointerId);la=at(e)};
+W.onpointermove=e=>{if(la===null)return;const a=at(e);let q=a-la;if(q>180)q-=360;if(q<-180)q+=360;la=a;turn(ang+q)};
+W.onpointerup=W.onpointercancel=()=>{la=null};
+const KM={ArrowUp:'gas',ArrowDown:'brake',ArrowLeft:'l',ArrowRight:'r'};
+addEventListener('keydown',e=>{if(KM[e.key])keys[KM[e.key]]=true});addEventListener('keyup',e=>{if(KM[e.key])keys[KM[e.key]]=false});
+
+function place(o,s,off=0,y=0){o.position.set(curve(s)-curve(d)+off-x,height(s)-height(d)+y,-(s-d));o.rotation.y=-Math.atan(curve(s+1)-curve(s))}
+let last=0;
+function loop(now){requestAnimationFrame(loop);const dt=Math.min((now-last)/1000,.05)||0;last=now;if(!me)return;
+ if(la===null&&ang)turn(Math.abs(ang)<4?0:ang*(1-dt*9));
+ if(run){const e=ENG[eng];
+  if(wait>0)wait-=dt;else{t-=dt;
+   v+=((keys.gas?e.acc*(+keys.gas)*(1-v*3.6/e.max):-2.5)-(keys.brake?22:0)-(height(d+1)-height(d))*5)*dt;v=Math.max(0,v);d+=v*dt;
+   const s=steer||(keys.r?1:0)-(keys.l?1:0);
+   x+=s*Math.min(v,22)*.55*dt-(curve(d+8)-2*curve(d)+curve(d-8))*v*v*dt*.0012;
+   if(Math.abs(x)>5){x=Math.sign(x)*5;v*=1-dt*1.5}
+   for(const c of traffic){c.s+=c.v*dt;if(Math.abs(c.s-d)<4.2&&Math.abs(c.x-x)<1.9){v*=.25;d=c.s-4.5}}
+   if(d>=goal)end(true,'🏁 Уровень пройден!');else if(t<=0)end(false,'Время вышло. Попробуй ещё раз.')}
+  engine()}
+ road.forEach((g,i)=>place(g,Math.floor(d/5)*5+(i-4)*5));
+ trees.forEach((g,i)=>place(g,Math.floor(d/300)*300+Math.floor(i/2)*17+(Math.floor(i/2)*17<d%300-20?300:0),i%2?10:-10));
+ traffic.forEach(c=>place(c.g,c.s,c.x));
+ place(light,wait>0?14:goal);lamps[0].visible=wait>0;lamps[1].visible=wait<=0;
+ me.position.set(0,0,0);me.rotation.y=-Math.atan(curve(d+1)-curve(d))-steer*.12;me.visible=true;
+ const k=v/80,ahead=curve(d+12)-curve(d);
+ if(view){const c=CARS[car];camera.position.set(-.35,.45+c[3]+c[5]*.65,c[7]-c[6]/2-.1);me.visible=false}
+ else camera.position.set(0,3+k*.8,7+k*4);
+ camera.fov=68+k*14;camera.updateProjectionMatrix();
+ camera.lookAt(ahead,(view?1.6:1)+height(d+12)-height(d),-12);
+ $('info').innerHTML=`Уровень ${level}<br>${Math.round(v*3.6)} км/ч<br>До светофора ${Math.max(0,Math.round(goal-d))} м<br>⏱ ${Math.max(0,t).toFixed(1)}${wait>0?'<br>Старт через '+Math.ceil(wait):''}`;
+ R.render(scene,camera)}
+requestAnimationFrame(loop);
+</script></body></html>
