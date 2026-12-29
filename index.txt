@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Игровой рынок</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{color-scheme:light dark;--bg:#eef0fb;--card:#fff;--ink:#17163a;--mute:#66658a;--acc:#4b3cf0;--tag:#ffd23f}
+@media(prefers-color-scheme:dark){:root{--bg:#121130;--card:#1e1c47;--ink:#f1f0ff;--mute:#a5a3cf;--acc:#7b6dff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif;padding:12px 12px 90px}
+h1{margin:4px 0 12px;font-size:28px;font-weight:900}
+input,select,textarea,button{font:inherit;color:inherit;border-radius:12px;border:1px solid #8886;background:var(--card);padding:11px;width:100%;margin-bottom:8px}
+button{background:var(--acc);color:#fff;border:0;font-weight:700}
+.item{background:var(--card);border-radius:18px;overflow:hidden;margin-bottom:12px}
+.item img{width:100%;max-height:220px;object-fit:cover;display:block}
+.in{padding:12px}.mute{color:var(--mute);font-size:14px}
+.price{display:inline-block;background:var(--tag);color:#17163a;font-weight:900;padding:3px 12px;border-radius:4px 14px 14px 4px}
+.in button{margin:10px 0 0}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:6px;padding:8px;background:var(--card)}
+nav button{margin:0;background:none;color:var(--mute);padding:10px 2px;font-size:14px}
+nav button.on{background:var(--acc);color:#fff}
+</style>
+</head>
+<body>
+<h1 id="title"></h1>
+<main id="view"></main>
+<nav id="nav"></nav>
+<script>
+const FEE = 0.10; // комиссия 10%
+const CATS = ['PUBG Mobile','Roblox','Counter-Strike','Brawl Stars','Другое'];
+const BAD = /(ху[йяеё]|пизд|бля|[её]ба|сук[аи]|мудак|fuck|shit)/i;
+let items = [{id:1,cat:'Roblox',name:'Питомец из игры',desc:'Пример объявления',price:50,img:'',ok:true}];
+let deals = [], reviews = [], user = null, ava = '', tab = 'shop', filter = '';
+const CODES = 'AF93 AL355 DZ213 AD376 AO244 AG1268 AR54 AM374 AU61 AT43 AZ994 BS1242 BH973 BD880 BB1246 BY375 BE32 BZ501 BJ229 BT975 BO591 BA387 BW267 BR55 BN673 BG359 BF226 BI257 CV238 KH855 CM237 CA1 CF236 TD235 CL56 CN86 CO57 KM269 CG242 CD243 CR506 CI225 HR385 CU53 CY357 CZ420 DK45 DJ253 DM1767 DO1809 EC593 EG20 SV503 GQ240 ER291 EE372 SZ268 ET251 FJ679 FI358 FR33 GA241 GM220 GE995 DE49 GH233 GR30 GD1473 GT502 GN224 GW245 GY592 HT509 HN504 HK852 HU36 IS354 IN91 ID62 IR98 IQ964 IE353 IL972 IT39 JM1876 JP81 JO962 KZ7 KE254 KI686 KP850 KR82 XK383 KW965 KG996 LA856 LV371 LB961 LS266 LR231 LY218 LI423 LT370 LU352 MO853 MG261 MW265 MY60 MV960 ML223 MT356 MH692 MR222 MU230 MX52 FM691 MD373 MC377 MN976 ME382 MA212 MZ258 MM95 NA264 NR674 NP977 NL31 NZ64 NI505 NE227 NG234 MK389 NO47 OM968 PK92 PW680 PS970 PA507 PG675 PY595 PE51 PH63 PL48 PT351 PR1787 QA974 RO40 RU7 RW250 KN1869 LC1758 VC1784 WS685 SM378 ST239 SA966 SN221 RS381 SC248 SL232 SG65 SK421 SI386 SB677 SO252 ZA27 SS211 ES34 LK94 SD249 SR597 SE46 CH41 SY963 TW886 TJ992 TZ255 TH66 TL670 TG228 TO676 TT1868 TN216 TR90 TM993 TV688 UG256 UA380 AE971 GB44 US1 UY598 UZ998 VU678 VA379 VE58 VN84 YE967 ZM260 ZW263'.split(' ');
+const RU_NAMES = new Intl.DisplayNames(['ru'],{type:'region'});
+const TABS = {shop:'Рынок',sell:'Продать',mod:'Модерация',deals:'Сделки',me:'Профиль'};
+
+const el = (tag, props={}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const opts = (s, list) => list.forEach(c => s.append(el('option',{textContent:c,value:c})));
+const say = t => window.Telegram?.WebApp?.initData ? Telegram.WebApp.showAlert(t) : alert(t);
+
+function card(it, buttons){
+  const body = el('div',{className:'in'},
+    el('span',{className:'price',textContent:it.price+' ₽'}),
+    el('h3',{textContent:it.name}),
+    el('div',{className:'mute',textContent:it.cat+'. '+it.desc}), ...buttons);
+  const box = el('div',{className:'item'});
+  if(it.img) box.append(el('img',{src:it.img,alt:it.name}));
+  box.append(body); return box;
+}
+
+function render(){
+  title.textContent = TABS[tab]; view.replaceChildren();
+  nav.replaceChildren(...Object.entries(TABS).map(([k,v]) =>
+    el('button',{textContent:v,className:k===tab?'on':'',onclick:()=>{tab=k;render()}})));
+  if(tab==='shop'){
+    const s = el('select'); opts(s,['Все категории',...CATS]); s.value = filter||'Все категории';
+    s.onchange = () => { filter = s.value==='Все категории'?'':s.value; render(); };
+    view.append(s);
+    const list = items.filter(i=>i.ok && (!filter || i.cat===filter)).sort((a,b)=>(b.boost||0)-(a.boost||0));
+    if(!list.length) view.append(el('p',{textContent:'Тут пока пусто. Выставь первый товар.'}));
+    list.forEach(i=>{
+      const cost=+(i.price*0.10).toFixed(2);
+      const btn = i.mine
+        ? el('button',{textContent:`Поднять за ${cost} ₽`,onclick:()=>{i.boost=Date.now();render();say('Объявление поднято первым в категории (тест, деньги не списаны).')}})
+        : el('button',{textContent:'Купить',onclick:()=>{deals.push({name:i.name,price:i.price,done:false,rated:false});tab='deals';render();say('Тест: деньги как будто заморожены. Настоящей оплаты нет.');}});
+      const rv = reviews.filter(r=>r.item===i.name).map(r=>el('div',{textContent:'★'.repeat(r.stars)+' '+r.text}));
+      view.append(card(i,[...rv,btn]));
+    });
+  }
+  if(tab==='sell'){
+    if(!user){ view.append(el('p',{textContent:'Сначала зарегистрируйся во вкладке «Профиль».'})); return; }
+    const cat=el('select'); opts(cat,CATS);
+    const name=el('input',{placeholder:'Название',maxLength:60});
+    const price=el('input',{placeholder:'Цена от 50 ₽',type:'number',min:50});
+    const desc=el('textarea',{placeholder:'Описание',maxLength:300});
+    const photo=el('input',{type:'file',accept:'image/*'});
+    const info=el('p',{className:'mute',textContent:'Комиссия 10% с продажи'});
+    price.oninput=()=>{const p=+price.value||0, f=+(p*FEE).toFixed(2); info.textContent=`Комиссия ${f} ₽, ты получишь ${+(p-f).toFixed(2)} ₽`;};
+    const send=el('button',{textContent:'Отправить на модерацию',onclick:()=>{
+      if(!name.value.trim()||!desc.value.trim()) return say('Заполни название и описание.');
+      if(!(+price.value>=50)) return say('Минимальная цена 50 ₽.');
+      if(BAD.test(name.value+' '+desc.value)) return say('Убери мат из объявления.');
+      const add=img=>{items.push({id:Date.now(),cat:cat.value,name:name.value,desc:desc.value,price:+price.value,img,ok:false,mine:true});say('Товар на модерации.');tab='shop';render();};
+      const f=photo.files[0];
+      if(!f) return add('');
+      if(!f.type.startsWith('image/')) return say('Можно только фото.');
+      const r=new FileReader(); r.onload=()=>add(r.result); r.readAsDataURL(f);
+    }});
+    view.append(cat,name,price,desc,el('div',{className:'mute',textContent:'Фото'}),photo,info,send);
+  }
+  if(tab==='mod'){
+    const wait=items.filter(i=>!i.ok);
+    if(!wait.length) view.append(el('p',{textContent:'Нет товаров на проверке.'}));
+    wait.forEach(i=>view.append(card(i,[
+      el('button',{textContent:'Одобрить',onclick:()=>{i.ok=true;render()}}),
+      el('button',{textContent:'Отклонить',onclick:()=>{items=items.filter(x=>x!==i);render()}})])));
+  }
+  if(tab==='deals'){
+    view.append(el('p',{className:'mute',textContent:'Тестовый режим: деньги не списываются и не переводятся.'}));
+    deals.forEach(d=>{
+      const kids=[el('div',{textContent: d.done?`Завершена. Продавцу ${+(d.price*(1-FEE)).toFixed(2)} ₽, комиссия ${+(d.price*FEE).toFixed(2)} ₽`:'Деньги заморожены до получения товара (тест)'})];
+      if(!d.done) kids.push(el('button',{textContent:'Получил товар',onclick:()=>{d.done=true;render()}}));
+      else if(!d.rated){
+        const st=el('select'); [5,4,3,2,1].forEach(n=>st.append(el('option',{value:n,textContent:'★'.repeat(n)})));
+        const tx=el('input',{placeholder:'Отзыв о продавце',maxLength:200});
+        kids.push(st,tx,el('button',{textContent:'Оставить отзыв',onclick:()=>{
+          if(!tx.value.trim()||BAD.test(tx.value)) return say('Напиши отзыв без мата.');
+          reviews.push({item:d.name,stars:+st.value,text:tx.value.trim()});d.rated=true;render();}}));
+      } else kids.push(el('div',{className:'mute',textContent:'Отзыв оставлен'}));
+      view.append(card({name:d.name,price:d.price,cat:'Сделка',desc:''},kids));
+    });
+  }
+  if(tab==='me'){
+    if(user){
+      if(ava) view.append(el('img',{src:ava,alt:'Аватарка',style:'width:96px;height:96px;border-radius:50%;object-fit:cover'}));
+      const pick=el('input',{type:'file',accept:'image/*'});
+      pick.onchange=()=>{const f=pick.files[0]; if(!f) return; if(!f.type.startsWith('image/')) return say('Можно только фото.');
+        const r=new FileReader(); r.onload=()=>{ava=r.result;render()}; r.readAsDataURL(f);};
+      view.append(el('p',{textContent:'Ты вошёл как '+user}), el('div',{className:'mute',textContent:'Аватарка'}), pick); return;
+    }
+    const nick=el('input',{placeholder:'Псевдоним',maxLength:30});
+    const mail=el('input',{type:'email',placeholder:'Почта'});
+    const country=el('select');
+    CODES.map(c=>({iso:c.slice(0,2),dial:c.slice(2)}))
+      .map(c=>({...c,name:RU_NAMES.of(c.iso)}))
+      .sort((x,y)=>x.name.localeCompare(y.name,'ru'))
+      .forEach(c=>country.append(el('option',{value:c.iso,textContent:c.name+' +'+c.dial})));
+    country.value='RU';
+    const phone=el('input',{type:'tel',placeholder:'Номер без кода страны'});
+    view.append(nick, mail, country, phone, el('button',{textContent:'Зарегистрироваться',onclick:()=>{
+      const digits=phone.value.replace(/\D/g,'');
+      if(!nick.value.trim()||BAD.test(nick.value)) return say('Введи нормальный псевдоним.');
+      if(!/^\S+@\S+\.\S+$/.test(mail.value.trim())) return say('Проверь почту.');
+      if(digits.length<5||digits.length>14) return say('Проверь номер.');
+      user=nick.value.trim(); render();
+    }}));
+  }
+}
+window.Telegram?.WebApp?.ready();
+render();
+</script>
+</body>
+</html>
